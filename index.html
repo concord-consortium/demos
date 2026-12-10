@@ -1652,6 +1652,7 @@
   .chart-strip { position: absolute; inset: 0; display: flex; gap: 2px; align-items: stretch; }
   .chart-strip span { flex: 1 1 0; min-width: 0; border-radius: 3px; background: var(--surface2); }
   .chart-strip span.empty { background: transparent; border: 1px dashed var(--border); }
+  .chart-key.yn-key { justify-self: center; grid-column: 1 / -1; }
 
   /* DOTS. A value mark with no bar, so nothing implies a zero baseline and a day with no entry
      reads as missing rather than as zero -- which is exactly what a bar of an occasional test
@@ -6882,7 +6883,7 @@
 
   <nav class="device-switcher" aria-label="Device preview size">
     <div class="device-switcher-meta">
-      <span class="version-tag">v1.14</span>
+      <span class="version-tag">v1.15</span>
       <span class="meta-sep" aria-hidden="true">•</span>
       <span class="device-switcher-updated">Updated: 12/10/26</span>
     </div>
@@ -15027,7 +15028,13 @@ function smoothCurve(C, r) {
   window.metricShape = metricShape;
   function chartTypesFor(metric, shape) {
     var sh = metricShape(metric, shape);
-    if (sh === 'avail' || sh === 'scale' || sh === 'yn') return ['bar', 'donut'];
+    // A Y/N metric gets STRIP, not bar. A bar chart of 0/100 values draws a row of identical
+    // full-height bars and spends a 140px axis encoding one bit; at 3mo each is 2.4px wide, so
+    // you read presence off a sliver. A strip answers the only time question a yes/no metric
+    // has -- WHICH days -- and it is the app's existing shape for exactly this: Availability's
+    // chart is the same thing with two rows. Mike, 2026-12-10.
+    if (sh === 'yn') return ['strip', 'donut'];
+    if (sh === 'avail' || sh === 'scale') return ['bar', 'donut'];
     // NOT offered, all three deliberately, and all three renderers are left in place below so
     // any of them is one word away from coming back. Mike, 2026-12-09:
     //   'line'  interpolates across the gaps in a log that has gaps, and draws a 2.5 on a scale
@@ -15086,14 +15093,35 @@ function smoothCurve(C, r) {
     return '<svg class="chart-line-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' +
            '<path d="' + d.trim() + '"/>' + dots + '</svg>';
   }
-  function _chartStripHtml(metric, range) {
-    var rows = (window._wellnessData || []).slice(-range), h = '';
-    rows.forEach(function (d) {
-      var lvl = (metric === 'Hydration') ? parseInt(d.hydration, 10) : NaN;
-      if (!lvl || isNaN(lvl)) { h += '<span class="empty"></span>'; return; }
-      h += '<span style="background:' + HYDRATION_COLORS[Math.min(7, lvl - 1)] + ';"></span>';
+  // ONE CELL PER DAY. Urine Color colours each cell by its level from the raw log; a Y/N metric
+  // has no value store, so it reads data.bars and treats anything at or above halfway as yes --
+  // the same bucketing the level donut uses. An unlogged day is the dashed outline, which is the
+  // app's existing "did not happen" mark. Mike, 2026-12-10.
+  function _chartStripHtml(metric, range, bars, shape) {
+    var h = '';
+    if (metric === 'Hydration') {
+      (window._wellnessData || []).slice(-range).forEach(function (d) {
+        var lvl = parseInt(d.hydration, 10);
+        if (!lvl || isNaN(lvl)) { h += '<span class="empty"></span>'; return; }
+        h += '<span style="background:' + HYDRATION_COLORS[Math.min(7, lvl - 1)] + ';"></span>';
+      });
+      return '<div class="chart-strip">' + h + '</div>';
+    }
+    (bars || []).forEach(function (v) {
+      if (v === null || v === -1 || !isFinite(v)) { h += '<span class="empty"></span>'; return; }
+      var yes = v >= 50;
+      h += '<span style="background:' + (yes ? YN_SWATCHES[1].bg : YN_SWATCHES[0].bg) + ';"></span>';
     });
     return '<div class="chart-strip">' + h + '</div>';
+  }
+  // The strip has no axis, so colour is the only channel and it earns a key -- same reasoning as
+  // Availability's. TWO rows, not three: an empty cell is an absence, and a legend explains
+  // colours that carry meaning. Availability does list its dashed slot, because there "not
+  // scheduled" is a recorded ANSWER rather than a missing one. Mike, 2026-12-10.
+  function YN_KEY() {
+    return '<div class="chart-key yn-key">' +
+      '<span><i style="background:' + YN_SWATCHES[1].bg + '"></i>Yes</span>' +
+      '<span><i style="background:' + YN_SWATCHES[0].bg + '"></i>No</span></div>';
   }
   // Distribution: how MANY days sat at each level, with the day axis thrown away. Reads the
   // normalised bars rather than the raw log, and converts each one back through the metric's own
@@ -15478,6 +15506,7 @@ function smoothCurve(C, r) {
     // all become meaningless against it. The same is true of Availability's stacked sessions:
     // the column is a count of sessions, not a value, so a goal line and an average over the
     // collapsed percentage would be measuring something the chart no longer shows.
+    var dshapeForStrip = metricShape(metric, forceShape);
     var stacked = (metric === 'Availability');
     var availRows = stacked ? (window._wellnessData || []).slice(-range) : null;
     // A SCALE METRIC'S BAR IS ITS OWN SWATCH. Height still carries the value, but the fill is
@@ -15635,7 +15664,7 @@ function smoothCurve(C, r) {
       chart += '</div>';
     });
     if (ctype === 'line')  chart += _chartLineSvg(bars);
-    if (ctype === 'strip') chart += _chartStripHtml(metric, range);
+    if (ctype === 'strip') chart += _chartStripHtml(metric, range, bars, dshapeForStrip);
     var lastDateLabel = '';
     if (step !== 1) {
       var ld = new Date(today);
@@ -15661,7 +15690,9 @@ function smoothCurve(C, r) {
     // same window -- one availability figure per screen, and the donut owns it. Mike, 2026-12-10.
     var availGoalBox = (stacked && ctype === 'bar')
       ? '<div class="cd-goal-box">Goal ' + AVAIL_GOAL_PCT + '%</div>' : '';
-    wrapper.innerHTML = availGoalBox + (fullWidth ? '' : left) + chart + (stacked && ctype === 'bar' ? AVAIL_KEY() : '');
+    wrapper.innerHTML = availGoalBox + (fullWidth ? '' : left) + chart +
+      (stacked && ctype === 'bar' ? AVAIL_KEY()
+       : (ctype === 'strip' && dshapeForStrip === 'yn') ? YN_KEY() : '');
     _tightenBelow(wrapper);
     // Accessible description
     var desc = metric + ' chart, ' + range + ' days';
