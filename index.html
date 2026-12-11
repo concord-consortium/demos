@@ -6883,9 +6883,9 @@
 
   <nav class="device-switcher" aria-label="Device preview size">
     <div class="device-switcher-meta">
-      <span class="version-tag">v1.15</span>
+      <span class="version-tag">v1.16</span>
       <span class="meta-sep" aria-hidden="true">•</span>
-      <span class="device-switcher-updated">Updated: 12/10/26</span>
+      <span class="device-switcher-updated">Updated: 12/11/26</span>
     </div>
     <div class="device-switcher-label">Preview</div>
 
@@ -9861,11 +9861,16 @@ function smoothCurve(C, r) {
         // send a returner straight into the tour instead; the attribute was never set on any
         // card, so that never ran, and Mike settled the rule the other way on 2026-12-08:
         // "on return, we always get the card first ... for all of them; card first, then tour".
+        // CLOSING FROM THE LOGO COUNTS AS A DISMISSAL, and opening from it no longer clears one.
+        // Before this, a logo peek deleted the card's dismissal flag and the logo's own close put
+        // nothing back, so a card the reader had already ✕-ed popped up again the next time they
+        // walked onto the screen. The flag is only ever cleared now by arriving at a genuinely new
+        // screenful (a different metric on the Info screen). Mike, 2026-12-10.
         if (card.classList.contains('show')) {
           card.classList.remove('show', 'pop');
+          if (card.id) { window._coachDismissed = window._coachDismissed || {}; window._coachDismissed[card.id] = true; }
           btn.setAttribute('aria-expanded', 'false');
         } else {
-          if (card.id && window._coachDismissed) delete window._coachDismissed[card.id];
           var sb = screenEl.querySelector('.screen-body'); if (sb) sb.scrollTop = 0;  // card is at the top
           // This is the only route a returning athlete has to a coach mark, so the wording is
           // chosen here as well as in showScreen -- otherwise they would open it and read the
@@ -11086,7 +11091,8 @@ function smoothCurve(C, r) {
       var wc = curWelcomeId && document.getElementById(curWelcomeId);
       if (wc) {
         var sb = scr.querySelector('.screen-body'); if (sb) sb.scrollTop = 0;
-        if (wc.id && window._coachDismissed) delete window._coachDismissed[wc.id];
+        // The card is being re-shown right here, so there is nothing for a cleared flag to do --
+        // and clearing it made the card pop up again on the reader's NEXT visit. Mike, 2026-12-10.
         wc.classList.remove('coach-dismissing', 'coach-x-spent', 'coach-closing'); wc.classList.add('show'); void wc.offsetWidth; wc.classList.add('pop');
         window.CoachGoat.enter(wc);
         // Move focus into the reshown card (its "More" / ✕ control) rather than losing it to <body>.
@@ -11227,6 +11233,10 @@ function smoothCurve(C, r) {
       if (!mcard || mcard.classList.contains('coach-dismissing')
                  || mcard.classList.contains('coach-closing')) return;
       mcard.classList.add('coach-dismissing');
+      // TAKING THE TOUR COUNTS AS READING THE CARD. Only the ✕ used to record a dismissal, so a
+      // reader who pressed More, walked the whole tour and finished it was shown the same card
+      // again on their next visit. Mike, 2026-12-10.
+      if (mcard.id) { window._coachDismissed = window._coachDismissed || {}; window._coachDismissed[mcard.id] = true; }
       if (window._coachTour) window._coachTour(mcard.id);           // anchored tour
     }
   });
@@ -13897,6 +13907,10 @@ function smoothCurve(C, r) {
     }
     return '';
   }
+  // Which metric the Info screen is currently showing, so its TOUR restarts at step 1 on a new
+  // metric instead of resuming where it was left. See the reset at the end of showMetricDetail;
+  // the coach CARD deliberately does not reset there.
+  var _coachLastDetailMetric = null;
   function showMetricDetail(name) {
     window._focusReturnTarget = document.activeElement;  // restore focus here on Back
     // Rebuild chart data from live wellness/performance data
@@ -14175,12 +14189,22 @@ function smoothCurve(C, r) {
         }
       }
     }
-    // A NEW METRIC IS A NEW SCREENFUL. The Info screen is shared, so without this, dismissing
-    // the coach mark on Urine Color would hide it for Beep Test too, and a tour ✕-closed on one
-    // metric would resume mid-way through the next. Mike, 2026-12-08: "when I go into a new
-    // metric, it should start back from the coach mark".
-    if (window._coachDismissed) delete window._coachDismissed['metric-detail-welcome'];
-    if (window._coachForgetTour) window._coachForgetTour('metric-detail-screen');
+    // ONE AUTO-OPEN FOR THE WHOLE INFO SCREEN, NOT ONE PER METRIC. Mike, 2026-12-11: "every
+    // Metric Info screen opens up for a 1st-time user ... that's too much since the coach mark /
+    // tour is so generic". There is ONE metric-detail-welcome card, with no per-metric wording,
+    // and 14 metrics reach this screen -- so the old per-metric reset popped the same three
+    // sentences up to 14 times. The card now follows the same rule as every other screen's:
+    // auto-opens once, and once dismissed it is done. The goat logo is still on every Info
+    // screen for anyone who wants it back on metric #9, and the Edit screen -- the other
+    // metric-shared screen -- has always worked this way.
+    //
+    // THE TOUR still resets per metric: that is the half of the 2026-12-08 rule that was
+    // actually solving something, since a tour ✕-closed part-way through Urine Color would
+    // otherwise resume mid-way through Beep Test.
+    if (name !== _coachLastDetailMetric) {
+      if (window._coachForgetTour) window._coachForgetTour('metric-detail-screen');
+      _coachLastDetailMetric = name;
+    }
     showScreen('metric-detail-screen');
   }
 
